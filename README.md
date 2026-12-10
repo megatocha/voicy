@@ -168,6 +168,7 @@ getFile -> bounded download
 | `USER_DAILY_AUDIO_LIMIT` | no | `1h` | Audio one person may have transcribed in any 24 hours; `0` turns it off, otherwise at least `MAX_MEDIA_DURATION` |
 | `JOB_STALE_AFTER` | no | `30m` | Age at which an unfinished job is failed and reported as stuck |
 | `FFMPEG_PATH` | no | `ffmpeg` | Audio extraction binary; empty disables extraction |
+| `DENOISE_PATH` | no | unset (off) | External denoiser program (`<input> <output.wav>`) for re-transcribing recordings whose first transcription was empty or unsure; see [Denoising](docs/denoising.md) |
 | `EXTRACT_ABOVE_BYTES` | no | `20971520` | Extract an audio track from non-video media above this size |
 | `MEDIA_TMP_DIR` | no | system temp | Where media is staged while it is transcribed |
 | `MAX_CONCURRENT_JOBS` | no | `4` | Updates handled at once; one user is always served in order |
@@ -221,6 +222,7 @@ docker compose config
 | [Telegram behavior](docs/telegram.md) | Commands, privacy, rich messages, cache |
 | [Versioning](docs/versioning.md) | Pre-release and stable version line |
 | [Release process](docs/releases.md) | Changelog and GitHub Release rules |
+| [Denoising](docs/denoising.md) | Optional retry on cleaned audio when a transcription is empty or unsure |
 
 ---
 

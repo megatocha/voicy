@@ -16,6 +16,7 @@ import (
 	"github.com/asterfield-dev/voicy/internal/config"
 	"github.com/asterfield-dev/voicy/internal/db"
 	"github.com/asterfield-dev/voicy/internal/deepgram"
+	"github.com/asterfield-dev/voicy/internal/denoise"
 	"github.com/asterfield-dev/voicy/internal/health"
 	"github.com/asterfield-dev/voicy/internal/media"
 	"github.com/asterfield-dev/voicy/internal/metrics"
@@ -107,6 +108,13 @@ func run(log *slog.Logger) error {
 		log.Warn("ffmpeg not found; video will be sent to Deepgram unextracted", "path", cfg.FFmpegPath)
 	}
 	b.SetMediaTools(extractor, cfg.MediaTmpDir, cfg.ExtractAboveBytes)
+	denoiser := denoise.NewRunner(cfg.DenoisePath)
+	if cfg.DenoisePath != "" && !denoiser.Available() {
+		// Not fatal either: distrusted transcripts are delivered without a
+		// denoising retry, exactly as they were before the retry existed.
+		log.Warn("denoiser not found; no denoising retry", "path", cfg.DenoisePath)
+	}
+	b.SetDenoiser(denoiser)
 
 	started := time.Now()
 	mux := http.NewServeMux()

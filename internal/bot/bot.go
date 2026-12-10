@@ -21,6 +21,7 @@ import (
 	"github.com/asterfield-dev/voicy/internal/db"
 	"github.com/asterfield-dev/voicy/internal/decide"
 	"github.com/asterfield-dev/voicy/internal/deepgram"
+	"github.com/asterfield-dev/voicy/internal/denoise"
 	"github.com/asterfield-dev/voicy/internal/i18n"
 	"github.com/asterfield-dev/voicy/internal/media"
 	"github.com/asterfield-dev/voicy/internal/metrics"
@@ -101,6 +102,7 @@ type Bot struct {
 	workers      int
 	stats        *statsCache
 	extractor    *media.Extractor
+	denoiser     *denoise.Runner
 	tmpDir       string
 	extractAbove int64
 	// dailyAudio is how much audio one person may have sent to Deepgram in any
@@ -146,6 +148,12 @@ func (b *Bot) SetMediaTools(extractor *media.Extractor, tmpDir string, extractAb
 	if extractAbove > 0 {
 		b.extractAbove = extractAbove
 	}
+}
+
+// SetDenoiser configures the denoising retry. A nil runner is fine: a
+// distrusted first transcript is then delivered as-is, exactly as before.
+func (b *Bot) SetDenoiser(r *denoise.Runner) {
+	b.denoiser = r
 }
 
 // SetWorkers bounds how many updates are handled at once. One transcription can
@@ -840,6 +848,12 @@ func (b *Bot) transcribe(ctx context.Context, act decide.Action, lang string) er
 	// key and has to be settled before anything looks the file up.
 	speech := b.speechLanguage(ctx, act, s)
 	variant := s.VariantFor(speech)
+	if b.denoiser.Available() {
+		// A denoising retry can change the transcript of a distrusted
+		// recording, so recordings transcribed with one configured are a
+		// different cache variant — the same reason a named language is.
+		variant += denoise.VariantSuffix
+	}
 	token, err := retrievalToken()
 	if err != nil {
 		return err
@@ -945,6 +959,9 @@ func (b *Bot) transcribe(ctx context.Context, act decide.Action, lang string) er
 		b.log.Error("deepgram failed", "file_id", act.Media.FileID, "update_id", act.UpdateID, "kind", act.Media.Kind, "duration", act.Media.Duration, "error", err)
 		return b.failJob(ctx, job.ID, "deepgram", act, prog, transcript.ErrorText(lang))
 	}
+	if deepgram.Distrusted(res) {
+		res = b.retryDenoised(ctx, act, audioPath, opts, res)
+	}
 	if strings.TrimSpace(res.Text) == "" {
 		b.log.Info("empty transcript", "file_id", act.Media.FileID, "update_id", act.UpdateID)
 		metrics.EmptyResults.Inc()
@@ -960,6 +977,53 @@ func (b *Bot) transcribe(ctx context.Context, act decide.Action, lang string) er
 		return err
 	}
 	return b.completeJob(ctx, job.ID, "sent", "", false, res)
+}
+
+// retryDenoised cleans a recording whose transcription was empty or unsure
+// and transcribes the cleaned audio, keeping whichever result deserves to be
+// delivered. Every failure on this path returns the original result: the
+// retry is an enhancement of a transcript we already paid for, never a new
+// way for a job to fail. Both Deepgram runs count toward the billed audio,
+// so the daily allowance sees the retry too.
+func (b *Bot) retryDenoised(ctx context.Context, act decide.Action, audioPath string, opts deepgram.Options, first deepgram.Result) deepgram.Result {
+	if !b.denoiser.Available() {
+		return first
+	}
+	metrics.DenoiseRetries.Inc()
+	b.log.Info("transcription distrusted; retrying on denoised audio",
+		"update_id", act.UpdateID, "file_id", act.Media.FileID,
+		"confidence", first.Confidence, "words", first.WordCount)
+	cleaned, err := b.denoiser.Enhance(ctx, audioPath)
+	if err != nil {
+		b.log.Warn("denoising failed; keeping first transcript", "update_id", act.UpdateID, "error", err)
+		return first
+	}
+	defer func() { _ = os.Remove(cleaned) }()
+
+	second, err := b.stt.Transcribe(ctx, cleaned, denoise.ContentType, opts)
+	if err != nil {
+		b.log.Warn("denoised transcription failed; keeping first transcript", "update_id", act.UpdateID, "error", err)
+		return first
+	}
+	picked, won := deepgram.PickBetter(first, second)
+	picked.Billed = billedSeconds(first) + billedSeconds(second)
+	if won {
+		metrics.DenoiseWins.Inc()
+	}
+	b.log.Info("denoising retry finished",
+		"update_id", act.UpdateID, "picked", map[bool]string{true: "denoised", false: "original"}[won],
+		"first_confidence", first.Confidence, "first_words", first.WordCount,
+		"retry_confidence", second.Confidence, "retry_words", second.WordCount)
+	return picked
+}
+
+// billedSeconds is the audio Deepgram billed for one result: the summed
+// Billed when a transcription itself already ran twice, else its duration.
+func billedSeconds(r deepgram.Result) float64 {
+	if r.Billed > 0 {
+		return r.Billed
+	}
+	return r.Duration
 }
 
 // completeDelivered closes a job whose transcript was already sent. The cached

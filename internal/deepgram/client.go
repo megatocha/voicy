@@ -335,10 +335,47 @@ func (c *Client) Transcribe(ctx context.Context, path string, contentType string
 	return out, nil
 }
 
-// distrusted reports whether a transcript made with a named language should be
-// checked against automatic detection.
-func distrusted(r Result) bool {
+// Distrusted reports whether a transcript should not be trusted on its own:
+// it heard nothing, or Deepgram was unsure of what it heard. The same test
+// that sends a named-language run back with automatic detection also gates
+// the denoising retry, so both fallbacks share one calibrated threshold
+// instead of growing a second opinion about what "unsure" means.
+func Distrusted(r Result) bool {
 	return strings.TrimSpace(r.Text) == "" || r.Confidence < MinHintConfidence
+}
+
+func distrusted(r Result) bool { return Distrusted(r) }
+
+// PickBetter chooses between a transcription and its denoised retry. The
+// retry exists because the first run was empty or unsure, so the bar for it
+// is not symmetric with pickTranscript: it wins when it is more confident,
+// and it also wins when the original caught only a fragment of a sentence or
+// two — one confident word must not beat recovered speech, which is what a
+// very noisy recording looks like after cleaning (measured: 1 word at 0.74
+// before, 12 words at 0.58 after). A denoised run that is merely longer but
+// less confident than a substantial original loses: artifacts can make
+// Deepgram invent words, and length alone is not evidence.
+func PickBetter(original, denoised Result) (Result, bool) {
+	if strings.TrimSpace(denoised.Text) == "" {
+		return original, false
+	}
+	if strings.TrimSpace(original.Text) == "" {
+		return denoised, true
+	}
+	if denoised.Confidence > original.Confidence {
+		return denoised, true
+	}
+	if wordCount(original) <= 2 && wordCount(denoised) >= 3*max(wordCount(original), 1) {
+		return denoised, true
+	}
+	return original, false
+}
+
+func wordCount(r Result) int {
+	if r.WordCount > 0 {
+		return r.WordCount
+	}
+	return len(strings.Fields(r.Text))
 }
 
 // pickTranscript chooses between the run that named the language and the run

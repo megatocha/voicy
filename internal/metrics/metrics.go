@@ -93,9 +93,14 @@ var (
 	// LanguageFallbacks counts files whose named-language run came back empty or
 	// unsure and were sent again with automatic detection.
 	LanguageFallbacks = registerCounter("voicy_language_fallbacks_total", "Transcriptions re-run with automatic language detection after a named language failed.")
-	RedeliverySkips   = registerCounter("voicy_redelivery_skips_total", "Retries that skipped delivery because the transcript was already sent.")
-	StaleJobsReaped   = registerCounter("voicy_stale_jobs_reaped_total", "Jobs failed by the reaper after being abandoned.")
-	DailyLimited      = registerCounter("voicy_daily_limit_refusals_total", "Transcriptions refused because they did not fit the person's daily audio allowance.")
+	// DenoiseRetries counts recordings whose first transcription was empty or
+	// unsure and were cleaned and transcribed again; DenoiseWins is the subset
+	// whose cleaned transcript is the one that was delivered.
+	DenoiseRetries  = registerCounter("voicy_denoise_retries_total", "Transcriptions re-run on denoised audio after the first run was empty or unsure.")
+	DenoiseWins     = registerCounter("voicy_denoise_wins_total", "Denoising retries whose transcript replaced the original.")
+	RedeliverySkips = registerCounter("voicy_redelivery_skips_total", "Retries that skipped delivery because the transcript was already sent.")
+	StaleJobsReaped = registerCounter("voicy_stale_jobs_reaped_total", "Jobs failed by the reaper after being abandoned.")
+	DailyLimited    = registerCounter("voicy_daily_limit_refusals_total", "Transcriptions refused because they did not fit the person's daily audio allowance.")
 
 	JobFailures     = registerVec("voicy_job_failures_total", "Transcription jobs that failed, by stage.", "stage")
 	TelegramErrors  = registerVec("voicy_telegram_errors_total", "Telegram API and transport errors, by method.", "method")

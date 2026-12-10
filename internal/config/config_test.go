@@ -173,3 +173,27 @@ func TestLoadRequiresBotAPIFilesDirForASelfHostedServer(t *testing.T) {
 		t.Fatalf("the cloud endpoint must not require a files directory: %v", err)
 	}
 }
+
+func TestDenoisePathDefaultsToDisabled(t *testing.T) {
+	t.Setenv("TELEGRAM_BOT_TOKEN", "t")
+	t.Setenv("DEEPGRAM_API_KEY", "k")
+	t.Setenv("DATABASE_URL", "postgres://localhost/voicy")
+
+	t.Setenv("DENOISE_PATH", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DenoisePath != "" {
+		t.Fatalf("DenoisePath = %q, want disabled by default", cfg.DenoisePath)
+	}
+
+	t.Setenv("DENOISE_PATH", " /opt/denoise ")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DenoisePath != "/opt/denoise" {
+		t.Fatalf("DenoisePath = %q, want trimmed configured path", cfg.DenoisePath)
+	}
+}

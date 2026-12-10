@@ -33,8 +33,13 @@ type Config struct {
 	StatsTimezone       string
 	StatsCacheTTL       time.Duration
 	FFmpegPath          string
-	MediaTmpDir         string
-	ExtractAboveBytes   int64
+	// DenoisePath names the external speech-enhancement program used for the
+	// denoising retry (see docs/denoising.md). Empty disables the retry:
+	// unlike ffmpeg there is no default binary, because no denoiser ships
+	// inside the image.
+	DenoisePath       string
+	MediaTmpDir       string
+	ExtractAboveBytes int64
 	// BotAPIFilesDir is the working directory of a self-hosted Bot API server
 	// as this process sees it. Such a server runs with --local, which means it
 	// answers getFile with an absolute path and serves nothing over HTTP, so
@@ -94,6 +99,7 @@ func Load() (Config, error) {
 	if _, set := os.LookupEnv("FFMPEG_PATH"); !set {
 		cfg.FFmpegPath = "ffmpeg"
 	}
+	cfg.DenoisePath = strings.TrimSpace(os.Getenv("DENOISE_PATH"))
 	cfg.BotAPIFilesDir = strings.TrimRight(strings.TrimSpace(os.Getenv("BOT_API_FILES_DIR")), "/")
 	cfg.MediaTmpDir = strings.TrimSpace(os.Getenv("MEDIA_TMP_DIR"))
 	cfg.StatsTimezone = valueOrDefault("STATS_TIMEZONE", "Europe/Kyiv")
