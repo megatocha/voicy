@@ -15,17 +15,20 @@ Use this section for changes that are merged but not released yet.
 
 ### Added
 
-- **Optional denoising retry (`DENOISE_FILTER=afftdn`).** When a
+- **Optional denoising retry (`DENOISE_FILTER=dpdfnet`).** When a
   transcription comes back empty or below the confidence Voicy already
-  distrusts named-language runs at (0.85), the recording is cleaned with an
-  ffmpeg denoising filter (`afftdn` or `anlmdn`, using the ffmpeg the image
-  already ships — no new binary, weights or runtime) and transcribed again,
-  and the better transcript is delivered. Clean recordings never pay for the
-  retry, and the retry is skipped when the remaining daily allowance cannot
-  cover a second run. See `docs/denoising.md` for the algorithm and the
-  measurements behind the thresholds. Disabled unless `DENOISE_FILTER` is
-  set. Turning it on adds a `-dn1` suffix to every cache variant, so the
-  existing `file_id` cache misses once.
+  distrusts named-language runs at (0.85), the recording is cleaned and
+  transcribed again, and the better transcript is delivered. `dpdfnet` is
+  Ceva's DPDFNet speech-enhancement network, run by Voicy itself in pure Go
+  (no CGO, no ONNX runtime) from a model the image ships; on noisy samples it
+  recovered 10–11 words where the untouched recording gave 1–4. `afftdn`, an
+  ffmpeg filter, is the cheap alternative for steady hiss. Clean recordings
+  never pay for the retry; it is skipped past ten minutes of audio and when
+  the remaining daily allowance cannot cover a second run. Recovered speech
+  must reach 0.4 confidence and three words, so noise is not delivered as a
+  transcript. Disabled unless `DENOISE_FILTER` is set. Turning it on adds a
+  per-denoiser suffix to every cache variant, so the existing `file_id`
+  cache misses once. See `docs/denoising.md`.
 
 ## v0.1.3 - 2026-11-17
 

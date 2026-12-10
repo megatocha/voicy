@@ -80,7 +80,21 @@ func TestPickBetter(t *testing.T) {
 			// at 0.45 from a first run that heard one.
 			name:     "recovered sentence at modest confidence beats a fragment",
 			orig:     Result{Text: "Alo.", Confidence: 0.75, WordCount: 1},
-			deno:     Result{Text: "Halo, dulu ya. Ada berapa, Bu? Di sini ada lagi. Halo?", Confidence: 0.45, WordCount: 11},
+			deno:     Result{Text: "Halo, dulu ya. Ada berapa, Bu? Di sini ada lagi. Halo?", Confidence: 0.45, WordCount: 11, Duration: 8.9},
+			wantDeno: true,
+		},
+		{
+			// DPDFNet on 18 s of speech under loud pink noise that Deepgram
+			// could not hear at all: five words in the wrong language.
+			name:     "sparse recovery over a long recording is noise",
+			orig:     Result{Text: "", Duration: 17.8},
+			deno:     Result{Text: "Nie wiem, co to jest.", Confidence: 0.66, WordCount: 5, Duration: 17.8},
+			wantDeno: false,
+		},
+		{
+			name:     "dense recovery over a long recording is speech",
+			orig:     Result{Text: "", Duration: 21},
+			deno:     Result{Text: "recovered speech", Confidence: 0.61, WordCount: 32, Duration: 21},
 			wantDeno: true,
 		},
 		{

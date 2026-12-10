@@ -3,3 +3,8 @@ Copyright 2026 Asterfield
 
 This product includes software developed for the Asterfield bot family.
 Licensed under the Apache License, Version 2.0.
+
+The Docker image includes the DPDFNet "baseline" speech-enhancement model
+(onnx/baseline.onnx) by Ceva Inc., https://huggingface.co/Ceva-IP/DPDFNet and
+https://github.com/ceva-ip/DPDFNet, licensed under the Apache License,
+Version 2.0. It is used unmodified.

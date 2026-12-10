@@ -38,6 +38,14 @@ jobs:
         run: go build ./...
       - name: Vet
         run: go vet ./...
+      - name: Fetch the DPDFNet model
+        # The same pinned file the image ships, so the Go port is checked
+        # against onnxruntime's output on every push.
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/dpdfnet-baseline.onnx" \
+            https://huggingface.co/Ceva-IP/DPDFNet/resolve/dd6818d00f50c836fed43a6243ebe49116de5964/onnx/baseline.onnx
+          echo "371d26182aff0e1e0d31354e24c81f79cd57458f5a7dd003fc10a7ebf64255e0  $RUNNER_TEMP/dpdfnet-baseline.onnx" | sha256sum -c -
+          echo "VOICY_DPDFNET_MODEL=$RUNNER_TEMP/dpdfnet-baseline.onnx" >> "$GITHUB_ENV"
       - name: Test
         run: go test -race ./...
 

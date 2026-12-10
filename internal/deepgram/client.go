@@ -374,6 +374,11 @@ func PickBetter(original, denoised Result) (Result, bool) {
 	if denoised.Confidence < MinRecoveredConfidence {
 		return original, false
 	}
+	// Speech runs at two to three words a second. A handful of words over a
+	// long recording means Deepgram heard noise as a word here and there.
+	if denoised.Duration > 0 && float64(wordCount(denoised))/denoised.Duration < MinRecoveredWordsPerSecond {
+		return original, false
+	}
 	// An empty original counts as zero words: recovering it takes three
 	// words, the same bar a one-word fragment has to clear.
 	orig := 0
@@ -391,6 +396,11 @@ func PickBetter(original, denoised Result) (Result, bool) {
 // recoveries came back at 0.45–0.61; what denoising made of recordings with
 // no recoverable speech came back at 0.14–0.18 (docs/denoising.md).
 const MinRecoveredConfidence = 0.4
+
+// MinRecoveredWordsPerSecond is the speech density recovered text must have.
+// DPDFNet's real recoveries ran at 1.1–1.5 words a second; noise it turned
+// into words ran at 0.05–0.3 (docs/denoising.md).
+const MinRecoveredWordsPerSecond = 0.5
 
 func wordCount(r Result) int {
 	if r.WordCount > 0 {

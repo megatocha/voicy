@@ -29,6 +29,14 @@ WORKDIR /app
 COPY --from=build /out/voicy /app/voicy
 COPY migrations /app/migrations
 
+# DPDFNet (Ceva, Apache-2.0) for DENOISE_FILTER=dpdfnet, pinned to one
+# Hugging Face revision and checked by digest, so a rebuild cannot pick up
+# different weights. The Go service runs it itself; this is only data.
+ADD --checksum=sha256:371d26182aff0e1e0d31354e24c81f79cd57458f5a7dd003fc10a7ebf64255e0 \
+    --chmod=0644 \
+    https://huggingface.co/Ceva-IP/DPDFNet/resolve/dd6818d00f50c836fed43a6243ebe49116de5964/onnx/baseline.onnx \
+    /app/models/dpdfnet-baseline.onnx
+
 # docker inspect answers which build is running without starting it.
 ARG VERSION=dev
 ARG COMMIT=none

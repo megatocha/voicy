@@ -168,7 +168,8 @@ getFile -> bounded download
 | `USER_DAILY_AUDIO_LIMIT` | no | `1h` | Audio one person may have transcribed in any 24 hours; `0` turns it off, otherwise at least `MAX_MEDIA_DURATION` |
 | `JOB_STALE_AFTER` | no | `30m` | Age at which an unfinished job is failed and reported as stuck |
 | `FFMPEG_PATH` | no | `ffmpeg` | Audio extraction binary; empty disables extraction |
-| `DENOISE_FILTER` | no | unset (off) | ffmpeg denoising filter (`afftdn` or `anlmdn`) for re-transcribing recordings whose first transcription was empty or unsure; see [Denoising](docs/denoising.md) |
+| `DENOISE_FILTER` | no | unset (off) | denoiser for re-transcribing recordings whose first transcription was empty or unsure: `dpdfnet` (neural, shipped in the image) or `afftdn` (ffmpeg filter); see [Denoising](docs/denoising.md) |
+| `DENOISE_MODEL` | no | `/app/models/dpdfnet-baseline.onnx` | DPDFNet ONNX model used by `DENOISE_FILTER=dpdfnet` |
 | `EXTRACT_ABOVE_BYTES` | no | `20971520` | Extract an audio track from non-video media above this size |
 | `MEDIA_TMP_DIR` | no | system temp | Where media is staged while it is transcribed |
 | `MAX_CONCURRENT_JOBS` | no | `4` | Updates handled at once; one user is always served in order |
