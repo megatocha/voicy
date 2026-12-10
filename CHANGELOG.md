@@ -15,14 +15,17 @@ Use this section for changes that are merged but not released yet.
 
 ### Added
 
-- **Optional denoising retry (`DENOISE_PATH`).** When a transcription comes
-  back empty or below the confidence Voicy already distrusts named-language
-  runs at (0.85), the recording is cleaned by an external denoiser program
-  and transcribed again, and the better transcript is delivered. Clean
-  recordings never pay for the retry. The denoiser is an external binary
-  with the same file contract as ffmpeg extraction — no ONNX runtime or
-  model ships in the image. See `docs/denoising.md` for the algorithm and the
-  measurements behind the thresholds. Disabled unless `DENOISE_PATH` is set.
+- **Optional denoising retry (`DENOISE_FILTER=afftdn`).** When a
+  transcription comes back empty or below the confidence Voicy already
+  distrusts named-language runs at (0.85), the recording is cleaned with an
+  ffmpeg denoising filter (`afftdn` or `anlmdn`, using the ffmpeg the image
+  already ships — no new binary, weights or runtime) and transcribed again,
+  and the better transcript is delivered. Clean recordings never pay for the
+  retry, and the retry is skipped when the remaining daily allowance cannot
+  cover a second run. See `docs/denoising.md` for the algorithm and the
+  measurements behind the thresholds. Disabled unless `DENOISE_FILTER` is
+  set. Turning it on adds a `-dn1` suffix to every cache variant, so the
+  existing `file_id` cache misses once.
 
 ## v0.1.3 - 2026-11-17
 

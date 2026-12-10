@@ -33,11 +33,11 @@ type Config struct {
 	StatsTimezone       string
 	StatsCacheTTL       time.Duration
 	FFmpegPath          string
-	// DenoisePath names the external speech-enhancement program used for the
-	// denoising retry (see docs/denoising.md). Empty disables the retry:
-	// unlike ffmpeg there is no default binary, because no denoiser ships
-	// inside the image.
-	DenoisePath       string
+	// DenoiseFilter picks the ffmpeg filter for the denoising retry (see
+	// docs/denoising.md): "afftdn" or "anlmdn", or "" (off, the default).
+	// The filter runs with the ffmpeg Voicy already ships, so the feature
+	// can be turned on with configuration alone.
+	DenoiseFilter     string
 	MediaTmpDir       string
 	ExtractAboveBytes int64
 	// BotAPIFilesDir is the working directory of a self-hosted Bot API server
@@ -99,7 +99,14 @@ func Load() (Config, error) {
 	if _, set := os.LookupEnv("FFMPEG_PATH"); !set {
 		cfg.FFmpegPath = "ffmpeg"
 	}
-	cfg.DenoisePath = strings.TrimSpace(os.Getenv("DENOISE_PATH"))
+	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("DENOISE_FILTER"))); v {
+	case "", "off":
+		cfg.DenoiseFilter = ""
+	case "afftdn", "anlmdn":
+		cfg.DenoiseFilter = v
+	default:
+		return Config{}, fmt.Errorf("DENOISE_FILTER must be afftdn, anlmdn or off (got %q)", v)
+	}
 	cfg.BotAPIFilesDir = strings.TrimRight(strings.TrimSpace(os.Getenv("BOT_API_FILES_DIR")), "/")
 	cfg.MediaTmpDir = strings.TrimSpace(os.Getenv("MEDIA_TMP_DIR"))
 	cfg.StatsTimezone = valueOrDefault("STATS_TIMEZONE", "Europe/Kyiv")

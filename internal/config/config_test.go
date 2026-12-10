@@ -174,26 +174,36 @@ func TestLoadRequiresBotAPIFilesDirForASelfHostedServer(t *testing.T) {
 	}
 }
 
-func TestDenoisePathDefaultsToDisabled(t *testing.T) {
+func TestDenoiseFilterDefaultsOffAndValidates(t *testing.T) {
 	t.Setenv("TELEGRAM_BOT_TOKEN", "t")
 	t.Setenv("DEEPGRAM_API_KEY", "k")
 	t.Setenv("DATABASE_URL", "postgres://localhost/voicy")
 
-	t.Setenv("DENOISE_PATH", "")
-	cfg, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.DenoisePath != "" {
-		t.Fatalf("DenoisePath = %q, want disabled by default", cfg.DenoisePath)
+	for _, tc := range []struct {
+		env, want string
+	}{
+		{"", ""},
+		{"off", ""},
+		{"afftdn", "afftdn"},
+		{" ANLMDN ", "anlmdn"},
+	} {
+		t.Setenv("DENOISE_FILTER", tc.env)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("DENOISE_FILTER=%q: %v", tc.env, err)
+		}
+		if cfg.DenoiseFilter != tc.want {
+			t.Fatalf("DENOISE_FILTER=%q: got %q, want %q", tc.env, cfg.DenoiseFilter, tc.want)
+		}
 	}
 
-	t.Setenv("DENOISE_PATH", " /opt/denoise ")
-	cfg, err = Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.DenoisePath != "/opt/denoise" {
-		t.Fatalf("DenoisePath = %q, want trimmed configured path", cfg.DenoisePath)
+	// arnndn needs a model file Voicy does not ship; an unknown name is a
+	// typo until proven otherwise. Both must fail at startup, not silently
+	// disable the retry.
+	for _, env := range []string{"arnndn", "rnnoise", "afftdn=nr=20"} {
+		t.Setenv("DENOISE_FILTER", env)
+		if _, err := Load(); err == nil {
+			t.Fatalf("DENOISE_FILTER=%q must be rejected", env)
+		}
 	}
 }

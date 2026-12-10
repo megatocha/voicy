@@ -1,27 +1,23 @@
 # Denoising Retry
 
-Voicy can clean a recording with an external speech-enhancement program and
-transcribe it again — but only when the first transcription gives it a reason
-to. This document says when, how the winner is picked, and what was measured
-to justify both.
+Voicy can clean a recording with an ffmpeg denoising filter and transcribe
+it again — but only when the first transcription gives it a reason to. This
+document says when, how the winner is picked, and what was measured to
+justify both.
 
 ## Enabling
 
-Set `DENOISE_PATH` to an executable that the process can run as
-`<binary> <input-audio> <output.wav>`. The input is the audio Voicy already
-prepared for Deepgram (any format ffmpeg understands); the output must be a
-WAV file. Unset — the default — disables the retry entirely, and the binary
-is deliberately not shipped in Voicy's image: the Go service stays free of
-an ONNX runtime and its model weights, and the operator chooses the denoiser
-the way they choose ffmpeg's replacement.
+Set `DENOISE_FILTER` to `afftdn` or `anlmdn`; unset or `off` (the default)
+disables the retry. The filter runs with the ffmpeg Voicy already ships in
+its image, next to audio extraction (`media.Extractor.Denoise`), so turning
+the feature on is a configuration change that works everywhere Voicy runs:
+no extra binary, no Python, no CGO, and the build stays `CGO_ENABLED=0`.
+Both filters are model-free; `arnndn` (RNNoise) is deliberately not offered
+because it needs an `.rnnn` model file shipped in the image.
 
-The program is the operator's choice and is not shipped here: any executable
-honouring the contract works, for example a small wrapper around
-[fast-dpdfnet](https://github.com/suyash-singh101/fast-dpdfnet) (the optimized
-Ceva DPDFNet checkpoints, Apache-2.0) installed on the host. The measurements
-below were taken with exactly such a wrapper during development; it is not
-part of this change, because a Go port would mean an ONNX runtime (CGO) and
-model weights in the image — the two things this design exists to avoid.
+Measured on the corpus below, `afftdn` preserves speech where `anlmdn`
+cuts segments out (see the table notes), so `afftdn` is the one to try
+first; `anlmdn` remains available for noise shapes it handles better.
 
 ## When the retry runs
 
@@ -29,15 +25,19 @@ After a successful transcription, the result is *distrusted* when it is empty
 or Deepgram's confidence is below `MinHintConfidence` (0.85) — the same
 threshold that already sends a named-language run back with automatic
 detection. Only then is the recording cleaned and transcribed a second time,
-with the same options. Both runs count toward the billed daily allowance.
+with the same options. Both runs count toward the billed daily allowance,
+and the retry is skipped entirely when what remains of the allowance after
+the first run cannot cover a second one.
 
-A denoiser failure, or a failed retry, never fails the job: the first
+A denoising failure, or a failed retry, never fails the job: the first
 transcript is delivered.
 
 The winner is decided by `deepgram.PickBetter`:
 
 - an empty side always loses;
-- the denoised transcript wins when it is more confident;
+- the denoised transcript wins when it is more confident **and keeps at
+  least ~80% of the original's word count** — a hair more confidence must
+  not be allowed to trade away the last minute of a long recording;
 - it also wins when the original caught only a fragment (≤2 words) and the
   cleaned run recovered at least three times as many — one confident word
   must not beat recovered speech;
@@ -45,9 +45,10 @@ The winner is decided by `deepgram.PickBetter`:
   transcript can be Deepgram inventing words over denoising artifacts, and
   length alone is not evidence.
 
-While a denoiser is configured, transcripts are cached under a variant with
+While a filter is configured, transcripts are cached under a variant with
 the `-dn1` suffix, because a retry can change what a distrusted recording
-transcribes to — the same reason a named language forks the cache.
+transcribes to — the same reason a named language forks the cache. Turning
+the filter on therefore misses the existing `file_id` cache once.
 
 Metrics: `voicy_denoise_retries_total` counts retries,
 `voicy_denoise_wins_total` the subset delivered.
@@ -77,39 +78,46 @@ the overwhelmingly common case.
 
 Same Deepgram options Voicy sends everywhere (`nova-3`, smart format,
 paragraphs, language detection). "Before" is the recording untouched,
-"after" is decoded to 16 kHz mono, cleaned with the fast-dpdfnet t1 FP32
-checkpoint, and transcribed again. Confidence is Deepgram's average word
-confidence; there is no reference transcript for the author's own messages,
-so these are divergence and confidence figures, not word-error rates.
+"after" is decoded to 16 kHz mono, cleaned with ffmpeg's `afftdn` filter at
+its defaults, and transcribed again — exactly the run the retry performs.
+Confidence is Deepgram's average word confidence; there is no reference
+transcript for the author's own messages, so these are divergence and
+confidence figures, not word-error rates. Every file below is reproducible
+from the corpus named in the table without the development prototype this
+feature was first explored with (an ONNX DPDFNet wrapper, since dropped:
+it cannot run in the production image, and its numbers do not transfer to
+ffmpeg filters).
 
 Author's voice messages:
 
-| Recording | Before | After | Verdict |
+| Recording | Before | After (`afftdn`) | Verdict |
 |---|---|---|---|
-| 46 s, quiet room | 0.980, 65 words | 0.963, 64 words | no benefit |
-| 127 s, train, loud background | 0.934, 169 words | 0.943, 159 words | no benefit; both fine |
-| 17 s, quiet room | 0.972, 36 words | 0.978, 36 words | no benefit |
-| 21 s, quiet room | 0.974, 48 words | 0.959, 43 words | denoised worse: words changed, tail lost |
-| 21 s, quiet recording | empty, 0 words | 0.61, 32 words | recovered (simple re-encode alone: 0.54, 13 words) |
+| 46 s, quiet room | 0.980, 65 words | 0.979, 67 words | no benefit |
+| 127 s, train, loud background | 0.934, 169 words | 0.942, 166 words | no benefit; both fine, words preserved |
+| 17 s, quiet room | 0.972, 36 words | 0.969, 37 words | no benefit |
+| 21 s, quiet room | 0.974, 48 words | 0.951, 48 words | words preserved, confidence slightly lower |
+| 21 s, quiet recording | empty, 0 words | 0.989, 34 words | recovered (simple re-encode alone: 0.54, 13 words) |
 
 Deliberately hard samples from the fast-dpdfnet repository (8.9 s each,
 16 kHz WAV):
 
-| Recording | Before | After |
+| Recording | Before | After (`afftdn`) |
 |---|---|---|
-| competing background voices | 0.37, 4 words | 0.51, 10 words, full sentences |
-| heavy traffic + dual-tone horns | 1 word ("Alo.") | 12 words, full sentences |
+| competing background voices | 0.37, 4 words | 0.60, 4 words ("Halo? Kon boleh? Halo?") — partial only |
+| heavy traffic + dual-tone horns | 1 word ("Alo.") | 15 words at 0.45, but a wrong-language transcript — not intelligible |
 
-On the traffic sample, the development prototype (the fast-dpdfnet t1
-checkpoint run frame by frame) reproduces the recovery: 12 words of coherent
-transcript from a recording whose untouched form Deepgram answered with a
-single word.
+`anlmdn` on the same corpus truncates speech (17 s quiet-room file: 11 words
+at 0.71; the quiet recording above: 13 words at 0.54), which is why the docs
+steer to `afftdn` first and why `PickBetter` refuses a more-confident
+transcript that lost a fifth of the words.
 
 Clean recordings pay nothing and gain nothing — the retry does not run on
-them. The denoiser itself measured a real-time factor of 0.10–0.13 (one
-thread, frame-by-frame t1 runner) on the author's files: a one-minute
-recording cleans in a few seconds, and only distrusted ones are cleaned at
-all.
+them (all four confident rows above stay on the first transcript). `afftdn`
+is a spectral filter over stationary noise: it cleans the constant-noise
+cases (train rumble, the quiet recording's hiss) and does not remove
+competing voices or horns, as the last two rows show. Only distrusted
+recordings are cleaned at all, and a one-minute recording costs one extra
+ffmpeg pass over audio already on disk.
 
 ## Limits
 
@@ -119,7 +127,8 @@ all.
 - Confidence is a proxy, not accuracy. With a reference transcript the
   honest metric is word error rate; these measurements use confidence and
   word recovery because the samples carried no transcripts.
-- A denoiser removes competing voices as well as noise. For a voice message
-  that is one person speaking, that is the point; for a recording of two
-  people it may remove the quieter one. The retry only runs when the first
-  transcription already failed to make sense of the recording.
+- `afftdn` suppresses stationary noise; it does not separate competing
+  voices (see the competing-voices row above). Such a recording may stay
+  distrusted after cleaning, in which case the original is delivered.
+- When the remaining daily allowance cannot cover a second transcription,
+  the retry is skipped and the distrusted transcript stands.

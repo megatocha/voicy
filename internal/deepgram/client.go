@@ -348,12 +348,15 @@ func distrusted(r Result) bool { return Distrusted(r) }
 
 // PickBetter chooses between a transcription and its denoised retry. The
 // retry exists because the first run was empty or unsure, so the bar for it
-// is not symmetric with pickTranscript: it wins when it is more confident,
-// and it also wins when the original caught only a fragment of a sentence or
-// two — one confident word must not beat recovered speech, which is what a
-// very noisy recording looks like after cleaning (measured: 1 word at 0.74
-// before, 12 words at 0.58 after). A denoised run that is merely longer but
-// less confident than a substantial original loses: artifacts can make
+// is not symmetric with pickTranscript: it wins when it is more confident
+// without losing the recording — a denoised run that scores a hair higher
+// but dropped the last minute must not replace a long original, so the
+// confidence branch requires at least ~80% of the original's word count —
+// and it also wins when the original caught only a fragment of a sentence
+// or two: one confident word must not beat recovered speech, which is what
+// a very noisy recording looks like after cleaning (measured: 1 word at
+// 0.74 before, 12 words at 0.58 after). A denoised run that is merely longer
+// but less confident than a substantial original loses: artifacts can make
 // Deepgram invent words, and length alone is not evidence.
 func PickBetter(original, denoised Result) (Result, bool) {
 	if strings.TrimSpace(denoised.Text) == "" {
@@ -362,7 +365,8 @@ func PickBetter(original, denoised Result) (Result, bool) {
 	if strings.TrimSpace(original.Text) == "" {
 		return denoised, true
 	}
-	if denoised.Confidence > original.Confidence {
+	if denoised.Confidence > original.Confidence &&
+		wordCount(denoised)*5 >= wordCount(original)*4 {
 		return denoised, true
 	}
 	if wordCount(original) <= 2 && wordCount(denoised) >= 3*max(wordCount(original), 1) {

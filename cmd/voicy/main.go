@@ -16,7 +16,6 @@ import (
 	"github.com/asterfield-dev/voicy/internal/config"
 	"github.com/asterfield-dev/voicy/internal/db"
 	"github.com/asterfield-dev/voicy/internal/deepgram"
-	"github.com/asterfield-dev/voicy/internal/denoise"
 	"github.com/asterfield-dev/voicy/internal/health"
 	"github.com/asterfield-dev/voicy/internal/media"
 	"github.com/asterfield-dev/voicy/internal/metrics"
@@ -107,14 +106,14 @@ func run(log *slog.Logger) error {
 		// Not fatal: voice messages and audio files still work. Video will not.
 		log.Warn("ffmpeg not found; video will be sent to Deepgram unextracted", "path", cfg.FFmpegPath)
 	}
-	b.SetMediaTools(extractor, cfg.MediaTmpDir, cfg.ExtractAboveBytes)
-	denoiser := denoise.NewRunner(cfg.DenoisePath)
-	if cfg.DenoisePath != "" && !denoiser.Available() {
-		// Not fatal either: distrusted transcripts are delivered without a
-		// denoising retry, exactly as they were before the retry existed.
-		log.Warn("denoiser not found; no denoising retry", "path", cfg.DenoisePath)
+	if err := extractor.SetDenoiseFilter(cfg.DenoiseFilter); err != nil {
+		// Config validates the filter before this point; reaching here means
+		// the two lists disagree, which must be loud, not silent.
+		log.Warn("denoising filter rejected; no denoising retry", "filter", cfg.DenoiseFilter, "error", err)
+	} else if extractor.DenoiseEnabled() {
+		log.Info("denoising retry enabled", "filter", extractor.DenoiseFilter())
 	}
-	b.SetDenoiser(denoiser)
+	b.SetMediaTools(extractor, cfg.MediaTmpDir, cfg.ExtractAboveBytes)
 
 	started := time.Now()
 	mux := http.NewServeMux()

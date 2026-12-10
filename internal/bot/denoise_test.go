@@ -7,9 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/asterfield-dev/voicy/internal/deepgram"
-	"github.com/asterfield-dev/voicy/internal/denoise"
+	"github.com/asterfield-dev/voicy/internal/media"
 )
 
 // seqSTT answers successive Transcribe calls from a script, so a test can
@@ -41,12 +42,18 @@ type denoiseFixture struct {
 func newDenoiseFixture(t *testing.T, results []deepgram.Result, scriptBody string) *denoiseFixture {
 	t.Helper()
 	tmp := t.TempDir()
-	marker := filepath.Join(tmp, "denoiser-ran")
-	script := filepath.Join(tmp, "fake-denoiser")
+	marker := filepath.Join(tmp, "ffmpeg-ran")
+	script := filepath.Join(tmp, "fake-ffmpeg")
 	if scriptBody == "" {
-		scriptBody = "printf ran > " + marker + "\ncp \"$1\" \"$2\"\n"
+		scriptBody = "printf ran > " + marker + "\n"
 	}
-	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+scriptBody), 0o755); err != nil {
+	// Bind $src (the -i argument) and $dst (the last argument), the shape
+	// Extractor.Denoise invokes ffmpeg with, then run the test's body.
+	parse := "src=\"\"\nprev=\"\"\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"-i\" ]; then src=\"$a\"; fi\n  prev=\"$a\"\ndone\ndst=\"$prev\"\n"
+	if !strings.Contains(scriptBody, "cp ") {
+		scriptBody += "cp \"$src\" \"$dst\"\n"
+	}
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+parse+scriptBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	f := &denoiseFixture{
@@ -57,8 +64,11 @@ func newDenoiseFixture(t *testing.T, results []deepgram.Result, scriptBody strin
 		marker: marker,
 	}
 	f.bot = New(f.store, f.tg, f.stt, logger())
-	f.bot.SetMediaTools(nil, tmp, 0)
-	f.bot.SetDenoiser(denoise.NewRunner(script))
+	extractor := media.NewExtractor(script)
+	if err := extractor.SetDenoiseFilter("afftdn"); err != nil {
+		t.Fatal(err)
+	}
+	f.bot.SetMediaTools(extractor, tmp, 0)
 	return f
 }
 
@@ -94,13 +104,13 @@ func TestDenoiseRetryRecoversAnEmptyTranscript(t *testing.T) {
 	if f.stt.calls != 2 {
 		t.Fatalf("Deepgram calls = %d, want the original plus the retry", f.stt.calls)
 	}
-	if !strings.HasSuffix(f.stt.paths[1], ".denoised.wav") || f.stt.ctypes[1] != denoise.ContentType {
+	if !strings.HasSuffix(f.stt.paths[1], ".denoised.wav") || f.stt.ctypes[1] != media.DenoisedContentType {
 		t.Fatalf("retry ran on %q (%q), want the cleaned WAV", f.stt.paths[1], f.stt.ctypes[1])
 	}
 	if got := f.completedText(); got != "recovered after cleaning" {
 		t.Fatalf("delivered transcript = %q", got)
 	}
-	if len(f.store.savedVar) != 1 || !strings.HasSuffix(f.store.savedVar[0], denoise.VariantSuffix) {
+	if len(f.store.savedVar) != 1 || !strings.HasSuffix(f.store.savedVar[0], media.DenoiseVariantSuffix) {
 		t.Fatalf("saved cache variant = %v, want the denoising suffix", f.store.savedVar)
 	}
 	// Both runs were billed to Deepgram, so the daily allowance must see both.
@@ -160,6 +170,40 @@ func TestDenoiseFailureKeepsTheOriginalTranscript(t *testing.T) {
 		t.Fatalf("Deepgram calls = %d, want 1 (no retry after a failed clean)", f.stt.calls)
 	}
 	if got := f.completedText(); got != "mumbled original words" {
+		t.Fatalf("delivered transcript = %q", got)
+	}
+}
+
+// The first run fitting the daily allowance is not enough: the retry bills
+// Deepgram a second time, past the limit, so it is skipped and the distrusted
+// transcript stands. The voice message is 10 s; a 15 s allowance fits it
+// once and not twice, a 25 s allowance fits both.
+func TestDenoiseRetrySkippedWhenAllowanceWouldBeExceeded(t *testing.T) {
+	results := []deepgram.Result{
+		{Text: "mumbled original words", Confidence: 0.5, Duration: 10, WordCount: 13},
+		{Text: "recovered after cleaning", Confidence: 0.9, Duration: 10, WordCount: 20},
+	}
+
+	f := newDenoiseFixture(t, results, "")
+	f.bot.SetDailyAudioLimit(15 * time.Second)
+	f.handle(t, 305)
+	if f.stt.calls != 1 {
+		t.Fatalf("Deepgram calls = %d, want 1 (no retry past the allowance)", f.stt.calls)
+	}
+	if f.denoiserRan() {
+		t.Fatal("denoiser ran even though the retry was unaffordable")
+	}
+	if got := f.completedText(); got != "mumbled original words" {
+		t.Fatalf("delivered transcript = %q", got)
+	}
+
+	f = newDenoiseFixture(t, results, "")
+	f.bot.SetDailyAudioLimit(25 * time.Second)
+	f.handle(t, 306)
+	if f.stt.calls != 2 {
+		t.Fatalf("Deepgram calls = %d, want 2 (allowance covers both runs)", f.stt.calls)
+	}
+	if got := f.completedText(); got != "recovered after cleaning" {
 		t.Fatalf("delivered transcript = %q", got)
 	}
 }

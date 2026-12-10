@@ -110,9 +110,30 @@ func ContentType(kind, mimeType, fileName string) string {
 // ExtractedContentType is what ffmpeg produces.
 const ExtractedContentType = "audio/ogg"
 
+// DenoisedContentType is what the denoising ffmpeg run produces.
+const DenoisedContentType = "audio/wav"
+
+// DenoiseVariantSuffix forks the transcript cache while a denoising filter
+// is configured: a recording transcribed with a denoising retry available
+// can produce a different transcript than the same recording without one,
+// and the cache key must say so, exactly as it does for a named language.
+const DenoiseVariantSuffix = "-dn1"
+
+// DenoiseFilters are the ffmpeg audio filters Voicy will denoise with. Both
+// work without a model file, which matters because the production image
+// builds nothing on the host and ships no extra weights. Measured on the
+// corpus in docs/denoising.md, afftdn preserves words where anlmdn cuts
+// speech segments; both are offered because the right choice depends on the
+// noise, and either can be picked without rebuilding anything.
+var DenoiseFilters = map[string]bool{
+	"afftdn": true,
+	"anlmdn": true,
+}
+
 // Extractor turns an arbitrary media file into a small mono Opus track.
 type Extractor struct {
-	binary string
+	binary        string
+	denoiseFilter string
 }
 
 // NewExtractor returns an extractor, or nil when no ffmpeg binary is
@@ -129,6 +150,37 @@ func NewExtractor(binary string) *Extractor {
 }
 
 func (e *Extractor) Available() bool { return e != nil && e.binary != "" }
+
+// SetDenoiseFilter picks the ffmpeg filter a Denoise run applies, or turns
+// denoising off with "" or "off". Only model-free filters are accepted:
+// arnndn would need an .rnnn model shipped in the image, and Voicy ships no
+// weights.
+func (e *Extractor) SetDenoiseFilter(name string) error {
+	name = strings.ToLower(strings.TrimSpace(name))
+	canonical := name
+	switch {
+	case name == "" || name == "off":
+		canonical = ""
+	case !DenoiseFilters[name]:
+		return fmt.Errorf("unsupported denoise filter %q: use afftdn, anlmdn or off", name)
+	}
+	if e != nil {
+		e.denoiseFilter = canonical
+	}
+	return nil
+}
+
+// DenoiseEnabled reports whether a denoising filter is configured on a
+// usable extractor.
+func (e *Extractor) DenoiseEnabled() bool { return e.Available() && e.denoiseFilter != "" }
+
+// DenoiseFilter names the configured filter, or "" when denoising is off.
+func (e *Extractor) DenoiseFilter() string {
+	if e == nil {
+		return ""
+	}
+	return e.denoiseFilter
+}
 
 // Needed reports whether extracting is worth an ffmpeg run. Video always is:
 // the sound track is a rounding error next to the pictures. Audio only is once
@@ -148,14 +200,55 @@ func (e *Extractor) Extract(ctx context.Context, src string) (string, error) {
 		return "", fmt.Errorf("no ffmpeg available")
 	}
 	dst := strings.TrimSuffix(src, filepath.Ext(src)) + ".extracted.ogg"
-	cmd := exec.CommandContext(ctx, e.binary,
-		"-nostdin", "-loglevel", "error", "-y",
+	if err := e.run(ctx, dst,
 		"-i", src,
 		"-vn", "-map", "0:a:0",
 		"-ac", "1", "-ar", "16000",
 		"-c:a", "libopus", "-b:a", "24k",
 		"-f", "ogg", dst,
-	)
+	); err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(dst); err != nil || info.Size() == 0 {
+		_ = os.Remove(dst)
+		return "", fmt.Errorf("ffmpeg produced no audio track")
+	}
+	return dst, nil
+}
+
+// Denoise writes a 16 kHz mono WAV of src cleaned by the configured ffmpeg
+// filter next to the source and returns its path. The caller owns that file
+// and removes it. Denoising is a retry path, not a gate: a recording whose
+// first transcription was fine never reaches this.
+func (e *Extractor) Denoise(ctx context.Context, src string) (string, error) {
+	if !e.Available() {
+		return "", fmt.Errorf("no ffmpeg available")
+	}
+	if e.denoiseFilter == "" {
+		return "", fmt.Errorf("denoising is disabled")
+	}
+	dst := strings.TrimSuffix(src, filepath.Ext(src)) + ".denoised.wav"
+	if err := e.run(ctx, dst,
+		"-i", src,
+		"-vn", "-af", e.denoiseFilter,
+		"-ac", "1", "-ar", "16000",
+		"-f", "wav", "-c:a", "pcm_s16le", dst,
+	); err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(dst); err != nil || info.Size() == 0 {
+		_ = os.Remove(dst)
+		return "", fmt.Errorf("ffmpeg denoise produced no audio")
+	}
+	return dst, nil
+}
+
+// run executes ffmpeg with args, removing dst on failure so a half-written
+// file is never mistaken for audio, and bounds the error text the way the
+// logs expect: one line, no paths worth redacting beyond that.
+func (e *Extractor) run(ctx context.Context, dst string, args ...string) error {
+	full := append([]string{"-nostdin", "-loglevel", "error", "-y"}, args...)
+	cmd := exec.CommandContext(ctx, e.binary, full...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -165,14 +258,9 @@ func (e *Extractor) Extract(ctx context.Context, src string) (string, error) {
 			detail = detail[:200]
 		}
 		if detail == "" {
-			return "", fmt.Errorf("ffmpeg failed: %w", err)
+			return fmt.Errorf("ffmpeg failed: %w", err)
 		}
-		return "", fmt.Errorf("ffmpeg failed: %s", strings.Join(strings.Fields(detail), " "))
+		return fmt.Errorf("ffmpeg failed: %s", strings.Join(strings.Fields(detail), " "))
 	}
-	info, err := os.Stat(dst)
-	if err != nil || info.Size() == 0 {
-		_ = os.Remove(dst)
-		return "", fmt.Errorf("ffmpeg produced no audio track")
-	}
-	return dst, nil
+	return nil
 }

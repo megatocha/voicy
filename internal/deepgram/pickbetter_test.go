@@ -46,6 +46,21 @@ func TestPickBetter(t *testing.T) {
 			wantDeno: false,
 		},
 		{
+			// The production shape the retry exists for: a long recording at
+			// 0.75–0.81 confidence. A cleaned run a hair more confident that
+			// lost most of the words must not replace it.
+			name:     "marginally more confident but truncated denoised loses",
+			orig:     Result{Text: "a long transcript", Confidence: 0.80, WordCount: 310},
+			deno:     Result{Text: "only the first minute", Confidence: 0.801, WordCount: 120},
+			wantDeno: false,
+		},
+		{
+			name:     "more confident and keeps at least four fifths of the words wins",
+			orig:     Result{Text: "a long transcript", Confidence: 0.80, WordCount: 310},
+			deno:     Result{Text: "the same long transcript cleaned", Confidence: 0.81, WordCount: 260},
+			wantDeno: true,
+		},
+		{
 			name:     "equal confidence keeps the original",
 			orig:     Result{Text: "same words", Confidence: 0.7, WordCount: 10},
 			deno:     Result{Text: "same words", Confidence: 0.7, WordCount: 10},
