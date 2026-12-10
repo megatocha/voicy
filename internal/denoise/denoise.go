@@ -10,8 +10,7 @@
 // runtime and its weights, lets an operator pick any denoiser (a
 // fast-dpdfnet wrapper, an ffmpeg filter script, anything else), and means a
 // missing or failing denoiser degrades to the untouched recording instead of
-// failing the job. See deploy/denoise/denoise.py for a worked example built
-// on fast-dpdfnet, and docs/denoising.md for when a retry is worth it.
+// failing the job. See docs/denoising.md for when a retry is worth it.
 package denoise
 
 import (

@@ -21,8 +21,7 @@ Use this section for changes that are merged but not released yet.
   and transcribed again, and the better transcript is delivered. Clean
   recordings never pay for the retry. The denoiser is an external binary
   with the same file contract as ffmpeg extraction — no ONNX runtime or
-  model ships in the image — and `deploy/denoise/denoise.py` is a worked
-  fast-dpdfnet example. See `docs/denoising.md` for the algorithm and the
+  model ships in the image. See `docs/denoising.md` for the algorithm and the
   measurements behind the thresholds. Disabled unless `DENOISE_PATH` is set.
 
 ## v0.1.3 - 2026-11-17

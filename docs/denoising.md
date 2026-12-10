@@ -15,10 +15,13 @@ is deliberately not shipped in Voicy's image: the Go service stays free of
 an ONNX runtime and its model weights, and the operator chooses the denoiser
 the way they choose ffmpeg's replacement.
 
-[`deploy/denoise/denoise.py`](../deploy/denoise/denoise.py) is a worked
-example on top of [fast-dpdfnet](https://github.com/suyash-singh101/fast-dpdfnet)
-(the optimized Ceva DPDFNet ONNX checkpoints; Apache-2.0, model generation
-documented in the script header).
+The program is the operator's choice and is not shipped here: any executable
+honouring the contract works, for example a small wrapper around
+[fast-dpdfnet](https://github.com/suyash-singh101/fast-dpdfnet) (the optimized
+Ceva DPDFNet checkpoints, Apache-2.0) installed on the host. The measurements
+below were taken with exactly such a wrapper during development; it is not
+part of this change, because a Go port would mean an ONNX runtime (CGO) and
+model weights in the image — the two things this design exists to avoid.
 
 ## When the retry runs
 
@@ -97,9 +100,10 @@ Deliberately hard samples from the fast-dpdfnet repository (8.9 s each,
 | competing background voices | 0.37, 4 words | 0.51, 10 words, full sentences |
 | heavy traffic + dual-tone horns | 1 word ("Alo.") | 12 words, full sentences |
 
-On the traffic sample, `deploy/denoise/denoise.py` as shipped reproduces
-the recovery: 12 words of coherent transcript from a recording whose
-untouched form Deepgram answered with a single word.
+On the traffic sample, the development prototype (the fast-dpdfnet t1
+checkpoint run frame by frame) reproduces the recovery: 12 words of coherent
+transcript from a recording whose untouched form Deepgram answered with a
+single word.
 
 Clean recordings pay nothing and gain nothing — the retry does not run on
 them. The denoiser itself measured a real-time factor of 0.10–0.13 (one
