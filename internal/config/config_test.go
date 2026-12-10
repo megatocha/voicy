@@ -185,7 +185,7 @@ func TestDenoiseFilterDefaultsOffAndValidates(t *testing.T) {
 		{"", ""},
 		{"off", ""},
 		{"afftdn", "afftdn"},
-		{" ANLMDN ", "anlmdn"},
+		{" DPDFNet ", "dpdfnet"},
 	} {
 		t.Setenv("DENOISE_FILTER", tc.env)
 		cfg, err := Load()
@@ -195,12 +195,15 @@ func TestDenoiseFilterDefaultsOffAndValidates(t *testing.T) {
 		if cfg.DenoiseFilter != tc.want {
 			t.Fatalf("DENOISE_FILTER=%q: got %q, want %q", tc.env, cfg.DenoiseFilter, tc.want)
 		}
+		if cfg.DenoiseModel != DefaultDenoiseModel {
+			t.Fatalf("DenoiseModel = %q, want the image's default", cfg.DenoiseModel)
+		}
 	}
 
-	// arnndn needs a model file Voicy does not ship; an unknown name is a
-	// typo until proven otherwise. Both must fail at startup, not silently
-	// disable the retry.
-	for _, env := range []string{"arnndn", "rnnoise", "afftdn=nr=20"} {
+	// An unknown name is a typo until proven otherwise; anlmdn was dropped
+	// because it cut speech. Each must fail at startup, not silently disable
+	// the retry.
+	for _, env := range []string{"arnndn", "anlmdn", "rnnoise", "afftdn=nr=20"} {
 		t.Setenv("DENOISE_FILTER", env)
 		if _, err := Load(); err == nil {
 			t.Fatalf("DENOISE_FILTER=%q must be rejected", env)

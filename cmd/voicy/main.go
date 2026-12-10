@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/asterfield-dev/voicy/internal/config"
 	"github.com/asterfield-dev/voicy/internal/db"
 	"github.com/asterfield-dev/voicy/internal/deepgram"
+	"github.com/asterfield-dev/voicy/internal/dpdfnet"
 	"github.com/asterfield-dev/voicy/internal/health"
 	"github.com/asterfield-dev/voicy/internal/media"
 	"github.com/asterfield-dev/voicy/internal/metrics"
@@ -106,7 +108,17 @@ func run(log *slog.Logger) error {
 		// Not fatal: voice messages and audio files still work. Video will not.
 		log.Warn("ffmpeg not found; video will be sent to Deepgram unextracted", "path", cfg.FFmpegPath)
 	}
-	if err := extractor.SetDenoiseFilter(cfg.DenoiseFilter); err != nil {
+	var denoiseModel *dpdfnet.Model
+	if cfg.DenoiseFilter == "dpdfnet" {
+		// Asked for by name and shipped in the image: a model that will not
+		// load is a broken deployment, not a reason to run without it.
+		m, err := dpdfnet.Load(cfg.DenoiseModel)
+		if err != nil {
+			return fmt.Errorf("load DPDFNet model: %w", err)
+		}
+		denoiseModel = m
+	}
+	if err := extractor.SetDenoiser(cfg.DenoiseFilter, denoiseModel); err != nil {
 		// Config validates the filter before this point; reaching here means
 		// the two lists disagree, which must be loud, not silent.
 		log.Warn("denoising filter rejected; no denoising retry", "filter", cfg.DenoiseFilter, "error", err)

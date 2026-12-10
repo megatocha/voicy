@@ -9,12 +9,18 @@
 package media
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"github.com/asterfield-dev/voicy/internal/dpdfnet"
 )
 
 // Kinds of Telegram attachment Voicy understands.
@@ -113,27 +119,37 @@ const ExtractedContentType = "audio/ogg"
 // DenoisedContentType is what the denoising ffmpeg run produces.
 const DenoisedContentType = "audio/wav"
 
-// DenoiseVariantSuffix forks the transcript cache while a denoising filter
-// is configured: a recording transcribed with a denoising retry available
-// can produce a different transcript than the same recording without one,
-// and the cache key must say so, exactly as it does for a named language.
-const DenoiseVariantSuffix = "-dn1"
-
-// DenoiseFilters are the ffmpeg audio filters Voicy will denoise with. Both
-// work without a model file, which matters because the production image
-// builds nothing on the host and ships no extra weights. Measured on the
-// corpus in docs/denoising.md, afftdn preserves words where anlmdn cuts
-// speech segments; both are offered because the right choice depends on the
-// noise, and either can be picked without rebuilding anything.
+// DenoiseFilters are the denoisers Voicy can retry with. afftdn is an ffmpeg
+// filter and needs nothing beyond the ffmpeg in the image; dpdfnet is Ceva's
+// DPDFNet speech-enhancement network run in pure Go (internal/dpdfnet) on
+// audio ffmpeg decodes, and needs its ONNX model file. docs/denoising.md has
+// the measurements: dpdfnet recovers speech from non-stationary noise
+// (voices, traffic) where afftdn only handles steady hiss.
 var DenoiseFilters = map[string]bool{
-	"afftdn": true,
-	"anlmdn": true,
+	"afftdn":  true,
+	"dpdfnet": true,
 }
 
-// Extractor turns an arbitrary media file into a small mono Opus track.
+// denoiseVariants fork the transcript cache per denoiser: a recording
+// transcribed with a retry available can come out differently than without
+// one, and differently again with another denoiser, so the cache key must
+// say which, exactly as it does for a named language.
+var denoiseVariants = map[string]string{
+	"afftdn":  "-dn1",
+	"dpdfnet": "-dpd1",
+}
+
+// MaxDenoiseSeconds bounds the recordings a retry is attempted on. DPDFNet
+// runs at about 0.3x real time on one core, and every retry is a second
+// Deepgram run; past ten minutes neither is worth spending on one message.
+const MaxDenoiseSeconds = 600
+
+// Extractor turns an arbitrary media file into a small mono Opus track, and
+// cleans a recording for the denoising retry.
 type Extractor struct {
 	binary        string
 	denoiseFilter string
+	model         *dpdfnet.Model
 }
 
 // NewExtractor returns an extractor, or nil when no ffmpeg binary is
@@ -151,21 +167,29 @@ func NewExtractor(binary string) *Extractor {
 
 func (e *Extractor) Available() bool { return e != nil && e.binary != "" }
 
-// SetDenoiseFilter picks the ffmpeg filter a Denoise run applies, or turns
-// denoising off with "" or "off". Only model-free filters are accepted:
-// arnndn would need an .rnnn model shipped in the image, and Voicy ships no
-// weights.
-func (e *Extractor) SetDenoiseFilter(name string) error {
+// SetDenoiseFilter picks a denoiser that needs no model: afftdn, or "" /
+// "off" to disable the retry.
+func (e *Extractor) SetDenoiseFilter(name string) error { return e.SetDenoiser(name, nil) }
+
+// SetDenoiser picks the denoiser a Denoise run applies. dpdfnet needs its
+// loaded model; the others ignore it.
+func (e *Extractor) SetDenoiser(name string, model *dpdfnet.Model) error {
 	name = strings.ToLower(strings.TrimSpace(name))
 	canonical := name
 	switch {
 	case name == "" || name == "off":
 		canonical = ""
 	case !DenoiseFilters[name]:
-		return fmt.Errorf("unsupported denoise filter %q: use afftdn, anlmdn or off", name)
+		return fmt.Errorf("unsupported denoise filter %q: use afftdn, dpdfnet or off", name)
+	case name == "dpdfnet" && model == nil:
+		return fmt.Errorf("denoise filter dpdfnet needs its model")
 	}
 	if e != nil {
 		e.denoiseFilter = canonical
+		e.model = nil
+		if canonical == "dpdfnet" {
+			e.model = model
+		}
 	}
 	return nil
 }
@@ -180,6 +204,15 @@ func (e *Extractor) DenoiseFilter() string {
 		return ""
 	}
 	return e.denoiseFilter
+}
+
+// DenoiseVariantSuffix is what the cache variant gains while denoising is
+// enabled, or "" when it is not.
+func (e *Extractor) DenoiseVariantSuffix() string {
+	if !e.DenoiseEnabled() {
+		return ""
+	}
+	return denoiseVariants[e.denoiseFilter]
 }
 
 // Needed reports whether extracting is worth an ffmpeg run. Video always is:
@@ -216,10 +249,10 @@ func (e *Extractor) Extract(ctx context.Context, src string) (string, error) {
 	return dst, nil
 }
 
-// Denoise writes a 16 kHz mono WAV of src cleaned by the configured ffmpeg
-// filter next to the source and returns its path. The caller owns that file
-// and removes it. Denoising is a retry path, not a gate: a recording whose
-// first transcription was fine never reaches this.
+// Denoise writes a 16 kHz mono WAV of src cleaned by the configured
+// denoiser next to the source and returns its path. The caller owns that
+// file and removes it. Denoising is a retry path, not a gate: a recording
+// whose first transcription was fine never reaches this.
 func (e *Extractor) Denoise(ctx context.Context, src string) (string, error) {
 	if !e.Available() {
 		return "", fmt.Errorf("no ffmpeg available")
@@ -228,6 +261,13 @@ func (e *Extractor) Denoise(ctx context.Context, src string) (string, error) {
 		return "", fmt.Errorf("denoising is disabled")
 	}
 	dst := strings.TrimSuffix(src, filepath.Ext(src)) + ".denoised.wav"
+	if e.denoiseFilter == "dpdfnet" {
+		if err := e.denoiseDPDFNet(ctx, src, dst); err != nil {
+			_ = os.Remove(dst)
+			return "", err
+		}
+		return dst, nil
+	}
 	if err := e.run(ctx, dst,
 		"-i", src,
 		"-vn", "-af", e.denoiseFilter,
@@ -243,6 +283,73 @@ func (e *Extractor) Denoise(ctx context.Context, src string) (string, error) {
 	return dst, nil
 }
 
+// denoiseDPDFNet decodes src to 16 kHz mono PCM with ffmpeg, cleans it with
+// the DPDFNet model and writes a 16-bit WAV to dst.
+func (e *Extractor) denoiseDPDFNet(ctx context.Context, src, dst string) error {
+	if e.model == nil {
+		return fmt.Errorf("dpdfnet model not loaded")
+	}
+	raw, err := e.output(ctx,
+		"-i", src,
+		"-vn", "-ac", "1", "-ar", strconv.Itoa(dpdfnet.SampleRate),
+		"-t", strconv.Itoa(MaxDenoiseSeconds),
+		"-f", "s16le", "-c:a", "pcm_s16le", "pipe:1",
+	)
+	if err != nil {
+		return err
+	}
+	pcm := make([]float32, len(raw)/2)
+	for i := range pcm {
+		pcm[i] = float32(int16(binary.LittleEndian.Uint16(raw[2*i:]))) / 32768
+	}
+	if len(pcm) < dpdfnet.SampleRate/10 {
+		return fmt.Errorf("dpdfnet: decoded only %d samples", len(pcm))
+	}
+	clean, err := e.model.Enhance(ctx, pcm)
+	if err != nil {
+		return err
+	}
+	return writeWAV(dst, clean, dpdfnet.SampleRate)
+}
+
+// writeWAV writes mono 16-bit PCM, clipping samples outside [-1, 1].
+func writeWAV(path string, samples []float32, rate int) error {
+	data := make([]byte, 44+2*len(samples))
+	le := binary.LittleEndian
+	copy(data[0:], "RIFF")
+	le.PutUint32(data[4:], uint32(36+2*len(samples)))
+	copy(data[8:], "WAVEfmt ")
+	le.PutUint32(data[16:], 16)
+	le.PutUint16(data[20:], 1) // PCM
+	le.PutUint16(data[22:], 1) // mono
+	le.PutUint32(data[24:], uint32(rate))
+	le.PutUint32(data[28:], uint32(rate*2))
+	le.PutUint16(data[32:], 2)
+	le.PutUint16(data[34:], 16)
+	copy(data[36:], "data")
+	le.PutUint32(data[40:], uint32(2*len(samples)))
+	for i, v := range samples {
+		s := math.Round(float64(v) * 32768)
+		s = max(-32768, min(32767, s))
+		le.PutUint16(data[44+2*i:], uint16(int16(s)))
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
+// output runs ffmpeg and returns what it wrote to stdout.
+func (e *Extractor) output(ctx context.Context, args ...string) ([]byte, error) {
+	full := append([]string{"-nostdin", "-loglevel", "error"}, args...)
+	cmd := exec.CommandContext(ctx, e.binary, full...)
+	var stdout bytes.Buffer
+	var stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, ffmpegError(err, stderr.String())
+	}
+	return stdout.Bytes(), nil
+}
+
 // run executes ffmpeg with args, removing dst on failure so a half-written
 // file is never mistaken for audio, and bounds the error text the way the
 // logs expect: one line, no paths worth redacting beyond that.
@@ -253,14 +360,19 @@ func (e *Extractor) run(ctx context.Context, dst string, args ...string) error {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		_ = os.Remove(dst)
-		detail := strings.TrimSpace(stderr.String())
-		if len(detail) > 200 {
-			detail = detail[:200]
-		}
-		if detail == "" {
-			return fmt.Errorf("ffmpeg failed: %w", err)
-		}
-		return fmt.Errorf("ffmpeg failed: %s", strings.Join(strings.Fields(detail), " "))
+		return ffmpegError(err, stderr.String())
 	}
 	return nil
+}
+
+// ffmpegError bounds ffmpeg's stderr to one short line for the logs.
+func ffmpegError(err error, stderr string) error {
+	detail := strings.TrimSpace(stderr)
+	if len(detail) > 200 {
+		detail = detail[:200]
+	}
+	if detail == "" {
+		return fmt.Errorf("ffmpeg failed: %w", err)
+	}
+	return fmt.Errorf("ffmpeg failed: %s", strings.Join(strings.Fields(detail), " "))
 }

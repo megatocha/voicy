@@ -61,6 +61,35 @@ func TestPickBetter(t *testing.T) {
 			wantDeno: true,
 		},
 		{
+			// What denoising made of a recording with no recoverable speech:
+			// a word of noise in another language. "Nothing recognised" is
+			// the honest answer.
+			name:     "empty original keeps against unsure noise",
+			orig:     Result{Text: "", Confidence: 0, WordCount: 0},
+			deno:     Result{Text: "Sim.", Confidence: 0.18, WordCount: 1},
+			wantDeno: false,
+		},
+		{
+			name:     "empty original keeps against a single confident word",
+			orig:     Result{Text: "", Confidence: 0, WordCount: 0},
+			deno:     Result{Text: "Ciao.", Confidence: 0.93, WordCount: 1},
+			wantDeno: false,
+		},
+		{
+			// DPDFNet on the traffic sample, through Opus: 11 coherent words
+			// at 0.45 from a first run that heard one.
+			name:     "recovered sentence at modest confidence beats a fragment",
+			orig:     Result{Text: "Alo.", Confidence: 0.75, WordCount: 1},
+			deno:     Result{Text: "Halo, dulu ya. Ada berapa, Bu? Di sini ada lagi. Halo?", Confidence: 0.45, WordCount: 11},
+			wantDeno: true,
+		},
+		{
+			name:     "recovery below the floor keeps the fragment",
+			orig:     Result{Text: "Alo.", Confidence: 0.75, WordCount: 1},
+			deno:     Result{Text: "many unsure words made of noise and horns", Confidence: 0.3, WordCount: 15},
+			wantDeno: false,
+		},
+		{
 			name:     "equal confidence keeps the original",
 			orig:     Result{Text: "same words", Confidence: 0.7, WordCount: 10},
 			deno:     Result{Text: "same words", Confidence: 0.7, WordCount: 10},

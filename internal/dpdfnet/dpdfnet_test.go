@@ -3,6 +3,7 @@
 package dpdfnet
 
 import (
+	"context"
 	"encoding/binary"
 	"math"
 	"os"
@@ -59,7 +60,7 @@ func TestEnhanceMatchesOnnxRuntime(t *testing.T) {
 	in := readS16(t, "testdata/input.s16")
 	want := readF32(t, "testdata/expected.f32")
 
-	got, err := m.Enhance(in)
+	got, err := m.Enhance(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +110,15 @@ func TestFirstFrameMatchesOnnxRuntime(t *testing.T) {
 	}
 }
 
+func TestEnhanceStopsOnCancel(t *testing.T) {
+	m := loadTestModel(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := m.Enhance(ctx, make([]float32, SampleRate)); err == nil {
+		t.Fatal("a cancelled context must stop enhancement")
+	}
+}
+
 func TestParseRejectsGarbage(t *testing.T) {
 	if _, err := Parse([]byte("not a model")); err == nil {
 		t.Fatal("garbage parsed as a model")
@@ -123,7 +133,7 @@ func BenchmarkEnhanceOneSecond(b *testing.B) {
 	}
 	b.ResetTimer()
 	for b.Loop() {
-		if _, err := m.Enhance(in); err != nil {
+		if _, err := m.Enhance(context.Background(), in); err != nil {
 			b.Fatal(err)
 		}
 	}

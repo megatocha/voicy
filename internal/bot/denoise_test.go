@@ -110,7 +110,7 @@ func TestDenoiseRetryRecoversAnEmptyTranscript(t *testing.T) {
 	if got := f.completedText(); got != "recovered after cleaning" {
 		t.Fatalf("delivered transcript = %q", got)
 	}
-	if len(f.store.savedVar) != 1 || !strings.HasSuffix(f.store.savedVar[0], media.DenoiseVariantSuffix) {
+	if len(f.store.savedVar) != 1 || !strings.HasSuffix(f.store.savedVar[0], "-dn1") {
 		t.Fatalf("saved cache variant = %v, want the denoising suffix", f.store.savedVar)
 	}
 	// Both runs were billed to Deepgram, so the daily allowance must see both.

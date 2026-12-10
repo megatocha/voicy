@@ -11,6 +11,7 @@
 package dpdfnet
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -126,8 +127,9 @@ func floatList(s string) ([]float32, error) {
 // Enhance returns the cleaned version of pcm, 16 kHz mono samples in
 // [-1, 1]. The output has len(pcm) rounded down to whole 10 ms frames and is
 // delayed by one hop, exactly like the reference runner the model was
-// measured with; neither matters for transcription.
-func (m *Model) Enhance(pcm []float32) ([]float32, error) {
+// measured with; neither matters for transcription. It runs at roughly 0.3x
+// real time on one core and checks ctx once a second of audio.
+func (m *Model) Enhance(ctx context.Context, pcm []float32) ([]float32, error) {
 	frames := len(pcm) / hop
 	padded := make([]float32, hop+frames*hop)
 	copy(padded[hop:], pcm[:frames*hop])
@@ -141,6 +143,11 @@ func (m *Model) Enhance(pcm []float32) ([]float32, error) {
 	specSlot, stateSlot := m.g.outputs["spec_e"], m.g.outputs["state_out"]
 
 	for f := 0; f < frames; f++ {
+		if f%100 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		for t := 0; t < nFFT; t++ {
 			frame[t] = float64(padded[f*hop+t] * m.window[t])
 		}

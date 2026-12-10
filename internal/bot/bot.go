@@ -841,12 +841,10 @@ func (b *Bot) transcribe(ctx context.Context, act decide.Action, lang string) er
 	// key and has to be settled before anything looks the file up.
 	speech := b.speechLanguage(ctx, act, s)
 	variant := s.VariantFor(speech)
-	if b.extractor.DenoiseEnabled() {
-		// A denoising retry can change the transcript of a distrusted
-		// recording, so recordings transcribed with a filter configured are
-		// a different cache variant — the same reason a named language is.
-		variant += media.DenoiseVariantSuffix
-	}
+	// A denoising retry can change the transcript of a distrusted recording,
+	// so recordings transcribed with a denoiser configured are a different
+	// cache variant, per denoiser — the same reason a named language is.
+	variant += b.extractor.DenoiseVariantSuffix()
 	token, err := retrievalToken()
 	if err != nil {
 		return err
@@ -989,6 +987,11 @@ func (b *Bot) transcribe(ctx context.Context, act decide.Action, lang string) er
 // so the daily allowance sees the retry too.
 func (b *Bot) retryDenoised(ctx context.Context, act decide.Action, audioPath string, opts deepgram.Options, first deepgram.Result, allowanceLeft time.Duration) deepgram.Result {
 	if !b.extractor.DenoiseEnabled() {
+		return first
+	}
+	if act.Media.Duration > media.MaxDenoiseSeconds {
+		b.log.Info("denoising retry skipped: recording too long",
+			"update_id", act.UpdateID, "duration", act.Media.Duration)
 		return first
 	}
 	// The retry bills a second full run. allowanceLeft is what remained of
